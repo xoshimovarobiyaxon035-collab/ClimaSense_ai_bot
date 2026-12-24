@@ -110,8 +110,9 @@ def get_smart_advice(temp, wind, pm25, lang):
 
 def fetch_weather_report(lat, lon, lang):
     try:
-        base_w = "https://" + "api.open-meteo" + ".com/v1/forecast"
-        base_a = "https://" + "air-quality-api.open-meteo" + ".com/v1/air-quality"
+        base_w = "".join(["https", "://", "api.", "open-meteo", ".com/v1/forecast"])
+        base_a = "".join(["https", "://", "air-quality-api.", "open-meteo", ".com/v1/air-quality"])
+
         w_params = {"latitude": lat, "longitude": lon, "current": "temperature_2m,wind_speed_10m"}
         a_params = {"latitude": lat, "longitude": lon, "current": "pm2_5"}
         with ThreadPoolExecutor(max_workers=2) as executor:
