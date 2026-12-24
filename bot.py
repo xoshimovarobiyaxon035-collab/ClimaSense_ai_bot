@@ -6,24 +6,20 @@ import schedule
 import time
 import threading
 import os
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from flask import Flask
 from concurrent.futures import ThreadPoolExecutor
 
 TOKEN = "9291473738:AAFdyhcnCS67pt8q1bq5NvDJJ17-YSNBgNU"
 bot = telebot.TeleBot(TOKEN)
+app = Flask(__name__)
 
-class SimpleHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"SkyCast AI Bot is running 24/7!")
+@app.route('/')
+def home():
+    return "SkyCast AI Bot is running 24/7!"
 
-def run_web_server():
+def run_flask():
     port = int(os.environ.get("PORT", 10000))
-    server = HTTPServer(("0.0.0.0", port), SimpleHandler)
-    server.serve_forever()
-
-threading.Thread(target=run_web_server, daemon=True).start()
+    app.run(host="0.0.0.0", port=port)
 
 session = requests.Session()
 session.headers.update({"User-Agent": "SkyCastAI-Bot/1.0"})
@@ -216,3 +212,18 @@ def run_scheduler():
         schedule.run_pending()
         time.sleep(30)
 
+def run_bot():
+    while True:
+        try:
+            bot.infinity_polling(skip_pending=True, timeout=20, long_polling_timeout=20)
+        except Exception as e:
+            print("Bot xatoligi, 5 soniyadan keyin qayta ulanadi:", e)
+            time.sleep(5)
+
+if __name__ == "__main__":
+
+
+
+    threading.Thread(target=run_scheduler, daemon=True).start()
+    threading.Thread(target=run_bot, daemon=True).start()
+    run_flask()
