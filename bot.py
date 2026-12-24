@@ -22,7 +22,7 @@ def run_flask():
     app.run(host="0.0.0.0", port=port)
 
 session = requests.Session()
-session.headers.update({"User-Agent": "SkyCastAI-Bot/1.0"})
+session.headers.update({"User-Agent": "SkyCastAI-Bot/1.0 (https://github.com)"})
 
 def init_db():
     conn = sqlite3.connect("users.db")
@@ -109,30 +109,41 @@ def get_smart_advice(temp, wind, pm25, lang):
     return " ".join(advice_list)
 
 def fetch_weather_report(lat, lon, lang):
+    temp = None
+    wind = None
+    pm25 = 12.0
+
+    # 1-manba: Open-Meteo
     try:
         base_w = "".join(["https", "://", "api.", "open-meteo", ".com/v1/forecast"])
         base_a = "".join(["https", "://", "air-quality-api.", "open-meteo", ".com/v1/air-quality"])
+        w_res = session.get(base_w, params={"latitude": lat, "longitude": lon, "current": "temperature_2m,wind_speed_10m"}, timeout=8)
+        if w_res.status_code == 200:
+            w_data = w_res.json()
+            temp = w_data["current"]["temperature_2m"]
+            wind = w_data["current"]["wind_speed_10m"]
+        a_res = session.get(base_a, params={"latitude": lat, "longitude": lon, "current": "pm2_5"}, timeout=8)
+        if a_res.status_code == 200:
+            pm25 = a_res.json().get("current", {}).get("pm2_5", 12.0)
+    except Exception as e:
+        print("Open-Meteo xato:", e, flush=True)
 
-        w_params = {"latitude": lat, "longitude": lon, "current": "temperature_2m,wind_speed_10m"}
-        a_params = {"latitude": lat, "longitude": lon, "current": "pm2_5"}
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            f_weather = executor.submit(session.get, base_w, params=w_params, timeout=10)
-            f_air = executor.submit(session.get, base_a, params=a_params, timeout=10)
-            w_res = f_weather.result()
-            a_res = f_air.result()
-        w_data = w_res.json()
-        temp = w_data["current"]["temperature_2m"]
-        wind = w_data["current"]["wind_speed_10m"]
+    # 2-manba (zaxira): MET Norway (yr.no)
+    if temp is None:
         try:
-            a_data = a_res.json()
-            pm25 = a_data.get("current", {}).get("pm2_5", 0)
-        except Exception:
-            pm25 = 0
+            met_url = "".join(["https", "://", "api.", "met.no", "/weatherapi/locationforecast/2.0/compact"])
+            m_res = session.get(met_url, params={"lat": round(lat, 4), "lon": round(lon, 4)}, timeout=10)
+            if m_res.status_code == 200:
+                details = m_res.json()["properties"]["timeseries"][0]["data"]["instant"]["details"]
+                temp = details["air_temperature"]
+                wind = round(details["wind_speed"] * 3.6, 1)
+        except Exception as e:
+            print("MET Norway xato:", e, flush=True)
+
+    if temp is not None:
         advice = get_smart_advice(temp, wind, pm25, lang)
         return TEXTS[lang]["report"].format(temp=temp, wind=wind, pm25=pm25, advice=advice)
-    except Exception as e:
-        print("API Xatolik:", e)
-        return TEXTS[lang]["error"]
+    return TEXTS[lang]["error"]
 
 @bot.message_handler(commands=['start'])
 def send_welcome(message):
@@ -204,7 +215,7 @@ def send_daily_updates():
             report = fetch_weather_report(lat, lon, lang)
             bot.send_message(chat_id, report, parse_mode="Markdown")
         except Exception as e:
-            print(f"Xatolik ({chat_id}): {e}")
+            print(f"Xatolik ({chat_id}): {e}", flush=True)
 
 schedule.every().day.at("02:30").do(send_daily_updates)
 
@@ -218,13 +229,10 @@ def run_bot():
         try:
             bot.infinity_polling(skip_pending=True, timeout=20, long_polling_timeout=20)
         except Exception as e:
-            print("Bot xatoligi, 5 soniyadan keyin qayta ulanadi:", e)
+            print("Bot xatoligi:", e, flush=True)
             time.sleep(5)
 
 if __name__ == "__main__":
-
-
-
     threading.Thread(target=run_scheduler, daemon=True).start()
     threading.Thread(target=run_bot, daemon=True).start()
     run_flask()
