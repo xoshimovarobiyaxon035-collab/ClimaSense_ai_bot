@@ -5,10 +5,25 @@ import sqlite3
 import schedule
 import time
 import threading
+import os
+from http.server import HTTPServer, BaseHTTPRequestHandler
 from concurrent.futures import ThreadPoolExecutor
 
 TOKEN = "9291473738:AAFdyhcnCS67pt8q1bq5NvDJJ17-YSNBgNU"
 bot = telebot.TeleBot(TOKEN)
+
+class SimpleHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"SkyCast AI Bot is running 24/7!")
+
+def run_web_server():
+    port = int(os.environ.get("PORT", 10000))
+    server = HTTPServer(("0.0.0.0", port), SimpleHandler)
+    server.serve_forever()
+
+threading.Thread(target=run_web_server, daemon=True).start()
 
 session = requests.Session()
 session.headers.update({"User-Agent": "SkyCastAI-Bot/1.0"})
@@ -16,14 +31,7 @@ session.headers.update({"User-Agent": "SkyCastAI-Bot/1.0"})
 def init_db():
     conn = sqlite3.connect("users.db")
     cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            chat_id INTEGER PRIMARY KEY,
-            lang TEXT,
-            lat REAL,
-            lon REAL
-        )
-    """)
+    cursor.execute("CREATE TABLE IF NOT EXISTS users (chat_id INTEGER PRIMARY KEY, lang TEXT, lat REAL, lon REAL)")
     conn.commit()
     conn.close()
 
@@ -108,26 +116,21 @@ def fetch_weather_report(lat, lon, lang):
     try:
         base_w = "https://" + "api.open-meteo" + ".com/v1/forecast"
         base_a = "https://" + "air-quality-api.open-meteo" + ".com/v1/air-quality"
-        
         w_params = {"latitude": lat, "longitude": lon, "current": "temperature_2m,wind_speed_10m"}
         a_params = {"latitude": lat, "longitude": lon, "current": "pm2_5"}
-        
         with ThreadPoolExecutor(max_workers=2) as executor:
             f_weather = executor.submit(session.get, base_w, params=w_params, timeout=10)
             f_air = executor.submit(session.get, base_a, params=a_params, timeout=10)
             w_res = f_weather.result()
             a_res = f_air.result()
-            
         w_data = w_res.json()
         temp = w_data["current"]["temperature_2m"]
         wind = w_data["current"]["wind_speed_10m"]
-        
         try:
             a_data = a_res.json()
             pm25 = a_data.get("current", {}).get("pm2_5", 0)
         except Exception:
             pm25 = 0
-            
         advice = get_smart_advice(temp, wind, pm25, lang)
         return TEXTS[lang]["report"].format(temp=temp, wind=wind, pm25=pm25, advice=advice)
     except Exception as e:
@@ -144,34 +147,25 @@ def send_welcome(message):
     )
     bot.send_message(message.chat.id, "Tilni tanlang / Выберите язык / Choose language:", reply_markup=markup)
 
-# Foydalanuvchilar statistikasini ko'rish buyrug'i
 @bot.message_handler(commands=['stats'])
 def send_stats(message):
     conn = sqlite3.connect("users.db")
     cursor = conn.cursor()
-    
     cursor.execute("SELECT COUNT(*) FROM users")
     total_users = cursor.fetchone()[0]
-    
     cursor.execute("SELECT COUNT(*) FROM users WHERE lat IS NOT NULL")
     active_users = cursor.fetchone()[0]
-    
     cursor.execute("SELECT lang, COUNT(*) FROM users GROUP BY lang")
     langs = dict(cursor.fetchall())
     conn.close()
-    
-    uz_count = langs.get("uz", 0)
-    ru_count = langs.get("ru", 0)
-    en_count = langs.get("en", 0)
-    
     stats_text = (
         f"📊 **SkyCast AI — Foydalanuvchilar statistikasi:**\n\n"
         f"👥 Jami foydalanuvchilar: **{total_users} ta**\n"
         f"📍 Lokatsiya yuborganlar (faol): **{active_users} ta**\n\n"
         f"🌐 **Tillar bo'yicha taqsimot:**\n"
-        f"🇺🇿 O'zbek: **{uz_count} ta**\n"
-        f"🇷🇺 Русский: **{ru_count} ta**\n"
-        f"🇬🇧 English: **{en_count} ta**"
+        f"🇺🇿 O'zbek: **{langs.get('uz', 0)} ta**\n"
+        f"🇷🇺 Русский: **{langs.get('ru', 0)} ta**\n"
+        f"🇬🇧 English: **{langs.get('en', 0)} ta**"
     )
     bot.send_message(message.chat.id, stats_text, parse_mode="Markdown")
 
@@ -179,11 +173,9 @@ def send_stats(message):
 def callback_language(call):
     lang = call.data.split("_")[1]
     save_user_lang(call.message.chat.id, lang)
-    
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True)
     markup.add(types.KeyboardButton(TEXTS[lang]["btn_loc"], request_location=True))
     markup.add(types.KeyboardButton(TEXTS[lang]["btn_now"]))
-    
     bot.send_message(call.message.chat.id, TEXTS[lang]["ask_loc"], reply_markup=markup)
 
 @bot.message_handler(content_types=['location'])
@@ -192,7 +184,6 @@ def handle_location(message):
     user = get_user(chat_id)
     lang = user[0] if user else "uz"
     lat, lon = message.location.latitude, message.location.longitude
-    
     save_user_location(chat_id, lat, lon)
     report = fetch_weather_report(lat, lon, lang)
     bot.send_message(chat_id, f"{report}\n\n{TEXTS[lang]['saved_daily']}", parse_mode="Markdown")
@@ -211,7 +202,6 @@ def send_daily_updates():
     cursor.execute("SELECT chat_id, lang, lat, lon FROM users WHERE lat IS NOT NULL")
     users = cursor.fetchall()
     conn.close()
-    
     for chat_id, lang, lat, lon in users:
         try:
             report = fetch_weather_report(lat, lon, lang)
@@ -226,7 +216,3 @@ def run_scheduler():
         schedule.run_pending()
         time.sleep(30)
 
-threading.Thread(target=run_scheduler, daemon=True).start()
-
-print("SkyCast AI (Statistika + Baza + Kunlik xabar) ishga tushdi...")
-bot.infinity_polling()
